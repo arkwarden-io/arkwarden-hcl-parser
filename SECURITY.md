@@ -10,7 +10,7 @@ block it misses), or a compromised release.
 **Do not open a public issue for security vulnerabilities.**
 
 Report privately via GitHub's [private vulnerability reporting](https://github.com/arkwarden-io/arkwarden-hcl-parser/security/advisories/new)
-(Security → Report a vulnerability), or email <security@arkwarden.io>. Include the affected version, the
+(Security → Report a vulnerability), or email <contact@arkwarden.io>. Include the affected version, the
 input that shows the problem and what you expected.
 
 ## What to expect
@@ -26,7 +26,7 @@ pursue or support legal action against you, and we will work with you to underst
 quickly. Good faith means: only test against your own files and repositories, do not access, modify or
 retain data that is not yours, give us reasonable time to fix before public disclosure, and stop as soon
 as you have enough to write the report. If you are unsure whether something is in bounds, ask first at
-<security@arkwarden.io>. Asking is always in bounds.
+<contact@arkwarden.io>. Asking is always in bounds.
 
 This is not a bug-bounty programme; we pay no monetary rewards. We do credit researchers in the advisory
 unless you would rather we didn't.
