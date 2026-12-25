@@ -137,7 +137,8 @@ position bug here shows up. CI runs it over the Terraform in ArkWarden Refactor,
 and Diagram (over 1,000 files) and over the hand-written cases in `tests/fixtures/`: `valid/` holds
 files Terraform accepts (byte order mark, CRLF, astral characters, heredocs, escaped labels,
 templates) and `invalid/` holds files it rejects. `scripts/mutational.sh` repeats the comparison over
-randomly broken copies of the same files.
+randomly broken copies of the same files. A file that only this parser rejects because of the nesting,
+operator or number limits above is set aside and counted; any other difference fails.
 
 ## Building
 

@@ -129,6 +129,7 @@ jobs:
           go-version-file: oracle/go.mod
           cache: false
       - run: rustup show active-toolchain || rustup toolchain install
+      - run: scripts/differential_test.sh
       - run: scripts/differential.sh tests/fixtures corpus/refactor corpus/import corpus/runbooks corpus/diagram
       # Broken files: the two parsers must agree on which are valid, and on what the valid ones hold.
       - run: scripts/mutational.sh 1 4000 tests/fixtures corpus/refactor corpus/import corpus/runbooks corpus/diagram
