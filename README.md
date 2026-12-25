@@ -10,7 +10,8 @@ in the source.** Written in Rust, compiled to WebAssembly, and published to npm 
 
 A tool that reports a problem in Terraform, or draws it, is only useful if it points at the right
 line. This parser reads a file the way Terraform does and returns plain data: blocks, their labels,
-attributes and the source text of each expression, each with its range. It never evaluates
+attributes and the source text of each expression, each with its range, and the structure of an
+expression on request. It never evaluates
 anything. It wraps [`hcl-edit`](https://crates.io/crates/hcl-edit), which follows the HCL native
 syntax specification, and every change is checked against Terraform's own parser (below).
 
@@ -47,7 +48,7 @@ Every range has `start` and `end` positions. A position gives:
   the text;
 - `byte`, the UTF-8 byte offset.
 
-Expressions are returned as written and are never evaluated. Invalid HCL throws an `Error` with
+Expressions are returned as written (see below for their structure) and are never evaluated. Invalid HCL throws an `Error` with
 `line`, `column` and `reason`. The types are in [`npm/index.d.ts`](npm/index.d.ts).
 
 `parse` is synchronous and refuses a source over 1 MiB (`MAX_SOURCE_BYTES`, also exported) with a
@@ -73,6 +74,24 @@ written with an exponent or leading zeros (`x.1e5`, `x.007`).
 Only the native syntax is read: Terraform and OpenTofu files ending in `.tf` or `.tofu`.
 JSON-syntax files (`.tf.json`) are not supported and throw a parse error that says so, so filter
 files by extension before calling `parse`.
+
+## Expressions
+
+`parse` gives each expression as written. `parseExpression` turns that text into a tree, so that
+you need no scanner of your own: objects (each key and value), tuples, templates (their text and
+interpolations), traversals (root and steps), function calls, operators, conditionals and `for`
+expressions, every node with its range in the text.
+
+```js
+const tree = parseExpression('merge(local.tags, { Name = "a-${var.env}" })');
+
+tree.type;                                  // "call"
+tree.args[0].steps[0].name;                 // "tags"
+tree.args[1].items[0].key.value;            // "Name"
+tree.args[1].items[0].value.parts[1].type;  // "interpolation"
+```
+
+It accepts what `parse` accepts and throws the same errors. A tree more than 128 deep is an error.
 
 ## Use in a browser or an ES module bundle
 

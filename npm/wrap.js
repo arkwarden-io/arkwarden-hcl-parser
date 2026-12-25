@@ -33,14 +33,10 @@ function located(reason) {
 
 // `wasm` is the glue, `maxSourceBytes` the Rust crate's MAX_SOURCE_BYTES.
 function wrap(wasm, maxSourceBytes) {
-  /**
-   * Parses one HCL file. See index.d.ts.
-   *
-   * @param {string} source
-   */
-  function parse(source) {
+  // Calls one of the glue's parsers on a source that has been checked.
+  function call(name, source) {
     if (typeof source !== "string") {
-      throw new TypeError(`parse expects the source as a string, not ${describe(source)}`);
+      throw new TypeError(`${name} expects the source as a string, not ${describe(source)}`);
     }
     // A string of N UTF-16 units is at least N bytes in UTF-8, so this much is over the
     // limit whatever it holds, and it is refused before it is copied into the module.
@@ -50,7 +46,7 @@ function wrap(wasm, maxSourceBytes) {
       );
     }
     try {
-      return wasm.parse(source);
+      return wasm[name === "parse" ? "parse" : "parse_expression"](source);
     } catch (error) {
       // The module traps when it cannot get memory, and on a bug in it; either way
       // the cause is not in the message.
@@ -65,7 +61,11 @@ function wrap(wasm, maxSourceBytes) {
     }
   }
 
-  return { parse };
+  /** See index.d.ts. */
+  const parse = (source) => call("parse", source);
+  const parseExpression = (source) => call("parseExpression", source);
+
+  return { parse, parseExpression };
 }
 
 module.exports = wrap;

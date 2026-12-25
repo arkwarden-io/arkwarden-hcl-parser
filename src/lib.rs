@@ -11,12 +11,18 @@
 //! UTF-16 code units from the start of the source (so `source.slice(start.offset,
 //! end.offset)` returns the text), `line` and `column` are 1-based and `column`
 //! also counts UTF-16 code units. `byte` is the UTF-8 byte offset, for Rust callers.
-//! Expressions are returned as their source text: nothing is evaluated.
+//! [`parse`] returns expressions as their source text, and [`parse_expression`] returns
+//! the structure of one. Nothing is evaluated.
 
 use hcl_edit::Span;
 use hcl_edit::structure::{BlockLabel, Body, Structure};
 use serde::Serialize;
 
+pub use expression::{
+    Expr, ExprKind, MAX_EXPRESSION_DEPTH, ObjectItem, TemplatePart, TraversalStep, parse_expression,
+};
+
+mod expression;
 mod lexical;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -128,16 +134,7 @@ pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 ///
 /// Only the native syntax is read, not JSON syntax (`.tf.json`).
 pub fn parse(source: &str) -> Result<Document, ParseError> {
-    if source.len() > MAX_SOURCE_BYTES {
-        return Err(ParseError {
-            message: format!(
-                "the source is {} bytes, over the limit of {MAX_SOURCE_BYTES} bytes",
-                source.len()
-            ),
-            line: 1,
-            column: 1,
-        });
-    }
+    check_size(source)?;
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
     let bom = source.len() - text.len();
     let fail = |at: usize, message: &str| error_at(text, at, message);
@@ -150,26 +147,41 @@ pub fn parse(source: &str) -> Result<Document, ParseError> {
     Ok(Document { attributes, blocks })
 }
 
+fn check_size(source: &str) -> Result<(), ParseError> {
+    if source.len() <= MAX_SOURCE_BYTES {
+        return Ok(());
+    }
+    Err(ParseError {
+        message: format!(
+            "the source is {} bytes, over the limit of {MAX_SOURCE_BYTES} bytes",
+            source.len()
+        ),
+        line: 1,
+        column: 1,
+    })
+}
+
 /// An error at a byte offset of `text`, with its line and its column in UTF-16 units.
 fn error_at(text: &str, at: usize, message: &str) -> ParseError {
     // Native syntax never starts with a brace: this is `.tf.json`.
-    let json = text.trim_start().starts_with('{');
-    let (at, message) = if json {
+    if text.trim_start().starts_with('{') {
         let brace = text.len() - text.trim_start().len();
-        (
+        return position_error(
+            text,
             brace,
             "this looks like JSON syntax (.tf.json), which is not supported: only the \
-             native HCL syntax is read"
-                .to_owned(),
-        )
-    } else {
-        (at, message.to_owned())
-    };
+             native HCL syntax is read",
+        );
+    }
+    position_error(text, at, message)
+}
+
+fn position_error(text: &str, at: usize, message: &str) -> ParseError {
     let at = text.floor_char_boundary(at.min(text.len()));
     let before = &text[..at];
     let line_start = before.rfind('\n').map_or(0, |n| n + 1);
     ParseError {
-        message,
+        message: message.to_owned(),
         line: to_u32(before.matches('\n').count() + 1),
         column: to_u32(text[line_start..at].encode_utf16().count() + 1),
     }

@@ -76,3 +76,79 @@ export const MAX_SOURCE_BYTES: number;
  * parse untrusted sources in a worker.
  */
 export function parse(source: string): Document;
+
+/** What a node of an expression is, by `type`. */
+export type ExpressionKind =
+  | { type: "null" }
+  | { type: "bool"; value: boolean }
+  | { type: "number"; value: number }
+  /** A quoted string without `${` or `%{`, or an object key written as a bare name. */
+  | { type: "string"; value: string }
+  /** A quoted string with interpolations or directives, or a heredoc. */
+  | { type: "template"; heredoc: boolean; parts: TemplatePart[] }
+  | { type: "tuple"; items: Expression[] }
+  /** The items as written: Terraform takes the last of a repeated key. */
+  | { type: "object"; items: ObjectItem[] }
+  | { type: "variable"; name: string }
+  | { type: "traversal"; root: Expression; steps: TraversalStep[] }
+  | { type: "call"; name: string; args: Expression[]; expand_final: boolean }
+  | { type: "parentheses"; expression: Expression }
+  | { type: "conditional"; condition: Expression; true_result: Expression; false_result: Expression }
+  | { type: "unary"; operator: "-" | "!"; operand: Expression }
+  | { type: "binary"; operator: string; left: Expression; right: Expression }
+  /** `[for ...]`, or with a `key`, `{for ... : key => value}`. */
+  | {
+      type: "for";
+      key_var: string | null;
+      value_var: string;
+      collection: Expression;
+      key: Expression | null;
+      value: Expression;
+      grouping: boolean;
+      condition: Expression | null;
+    };
+
+/** One node of an expression. `range` counts from the start of the text given to `parseExpression`. */
+export type Expression = ExpressionKind & { range: Range };
+
+/** One `key = value` of an object. */
+export interface ObjectItem {
+  key: Expression;
+  value: Expression;
+  /** From the start of the key to the end of the value. */
+  range: Range;
+}
+
+/** One step of a traversal: `.name`, `[key]` (or the legacy `.0`), `.*` or `[*]` (`full`). */
+export type TraversalStep =
+  | { type: "attr"; name: string; range: Range }
+  | { type: "index"; key: Expression; range: Range }
+  | { type: "splat"; full: boolean; range: Range };
+
+/**
+ * A piece of a template. A literal's `value` has its escapes decoded in a quoted string; in a
+ * heredoc it is the text as written, indentation included. `~` markers are not applied.
+ */
+export type TemplatePart =
+  | { type: "literal"; value: string; range: Range }
+  | { type: "interpolation"; expression: Expression; range: Range }
+  | { type: "if"; condition: Expression; then: TemplatePart[]; else: TemplatePart[]; range: Range }
+  | {
+      type: "for";
+      key_var: string | null;
+      value_var: string;
+      collection: Expression;
+      parts: TemplatePart[];
+      range: Range;
+    };
+
+/**
+ * Parses the text of one expression, as `Attribute.expression` gives it, into a tree. Nothing is
+ * evaluated. To place a node in the file, add `attribute.expression_range.start.offset` to its
+ * offsets.
+ *
+ * Throws as `parse` does; a tree more than 128 deep (`a + b + c` is one level for each operator)
+ * is an `HclParseError` too. A source at the size limit that is one list of half a million
+ * numbers takes about five seconds and 450 MB.
+ */
+export function parseExpression(source: string): Expression;

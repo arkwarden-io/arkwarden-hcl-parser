@@ -10,9 +10,18 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(js_name = parse, skip_typescript)]
 pub fn parse(source: &str) -> Result<JsValue, JsValue> {
+    to_js(crate::parse(source))
+}
+
+#[wasm_bindgen(js_name = parse_expression, skip_typescript)]
+pub fn parse_expression(source: &str) -> Result<JsValue, JsValue> {
+    to_js(crate::parse_expression(source))
+}
+
+fn to_js(result: Result<impl Serialize, crate::ParseError>) -> Result<JsValue, JsValue> {
     let serializer = serde_wasm_bindgen::Serializer::json_compatible();
-    match crate::parse(source) {
-        Ok(document) => document.serialize(&serializer).map_err(JsValue::from),
+    match result {
+        Ok(value) => value.serialize(&serializer).map_err(JsValue::from),
         Err(err) => {
             let error = js_sys_error(&err.to_string());
             set(&error, "line", err.line.into());

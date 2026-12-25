@@ -25,6 +25,10 @@ text) and `byte` (UTF-8). Expressions are returned as written and never evaluate
 throws an `Error` with `line`, `column` (UTF-16 code units) and `reason`; a source that is not a
 string throws a `TypeError`.
 
+`parseExpression(attribute.expression)` returns the structure of an expression: object items, tuple
+elements, template parts, traversals, function calls, operators, conditionals and `for` expressions,
+each with its range in the text. The types are in `index.d.ts`.
+
 `parse` is synchronous and refuses a source over 1 MiB (`MAX_SOURCE_BYTES`, also exported). A real
 Terraform file is a few tens of kilobytes; one of nothing but empty blocks takes about two seconds
 and 450 MB at the limit, so parse untrusted sources in a worker. Only the native syntax is read

@@ -20,3 +20,7 @@ function loaded() {
 export function parse(source) {
   return loaded().parse(source);
 }
+
+export function parseExpression(source) {
+  return loaded().parseExpression(source);
+}

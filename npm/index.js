@@ -9,6 +9,6 @@ const wrap = require("./wrap.js");
 // The largest source `parse` reads, in bytes: the same limit as the Rust crate's.
 const MAX_SOURCE_BYTES = wasm.max_source_bytes();
 
-const { parse } = wrap(wasm, MAX_SOURCE_BYTES);
+const { parse, parseExpression } = wrap(wasm, MAX_SOURCE_BYTES);
 
-module.exports = { parse, MAX_SOURCE_BYTES };
+module.exports = { parse, parseExpression, MAX_SOURCE_BYTES };

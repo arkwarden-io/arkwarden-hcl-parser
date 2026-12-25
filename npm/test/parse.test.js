@@ -175,3 +175,48 @@ test("reports an error's column in UTF-16 code units and where the problem start
     (err) => err.line === 1 && err.column === 9 && /line break/.test(err.reason),
   );
 });
+
+// What a caller does instead of scanning the text: every `head.name` an expression reads,
+// in templates and heredocs as much as outside them, and nothing from plain text.
+function references(node, found = []) {
+  if (Array.isArray(node)) node.forEach((child) => references(child, found));
+  else if (node && typeof node === "object") {
+    if (node.type === "traversal" && node.root.type === "variable" && node.steps[0]?.type === "attr") {
+      found.push(`${node.root.name}.${node.steps[0].name}`);
+    }
+    Object.values(node).forEach((child) => references(child, found));
+  }
+  return found;
+}
+
+test("parseExpression gives the structure of an expression, with offsets into its text", () => {
+  const { parseExpression } = require("..");
+  const file = 'locals {\n  é = {\n    "a.b" = "x.y $${no.ref} ${local.one}"\n    c     = merge(module.m.out, [var.two[0]])\n    d     = <<-EOT\n      %{ for s in azurerm_x.y }${s}%{ endfor }\n    EOT\n  }\n}\n';
+  const attribute = parse(file).blocks[0].attributes[0];
+  const expression = parseExpression(attribute.expression);
+  assert.equal(expression.type, "object");
+  const start = attribute.expression_range.start.offset;
+  const text = (node) => file.slice(start + node.range.start.offset, start + node.range.end.offset);
+  assert.deepEqual(
+    expression.items.map((item) => [item.key.value, item.value.type, text(item.key)]),
+    [
+      ["a.b", "template", '"a.b"'],
+      ["c", "call", "c"],
+      ["d", "template", "d"],
+    ],
+  );
+  assert.equal(text(expression.items[1].value), "merge(module.m.out, [var.two[0]])");
+  assert.deepEqual(references(expression), ["local.one", "module.m", "var.two", "azurerm_x.y"]);
+});
+
+test("parseExpression throws as parse does, and never traps on a deep or large tree", () => {
+  const { parseExpression, MAX_SOURCE_BYTES } = require("..");
+  assert.throws(() => parseExpression("[1,\n }"), (err) => err.line === 2 && err.column === 2 && err.reason.length > 0);
+  assert.throws(() => parseExpression(1), (err) => err instanceof TypeError && /parseExpression expects/.test(err.message));
+  assert.throws(() => parseExpression("x".repeat(MAX_SOURCE_BYTES + 1)), /over the limit/);
+  // The deepest trees there are: 64 nested levels, and a chain of operators up to the limit.
+  assert.equal(parseExpression("[".repeat(60) + "]".repeat(60)).type, "tuple");
+  assert.equal(parseExpression("a" + "+a".repeat(127)).type, "binary");
+  assert.equal(parseExpression('{a = "${'.repeat(20) + "1" + '}"}'.repeat(20)).type, "object");
+  assert.throws(() => parseExpression("a" + "+a".repeat(128)), (err) => /more than 128 deep/.test(err.reason));
+});
