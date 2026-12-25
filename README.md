@@ -108,7 +108,8 @@ its Node.js glue into `npm/dist`. The module is about 300 KB.
 
 ## Licence
 
-[Apache-2.0](LICENSE). `hcl-edit` is MIT or Apache-2.0.
+[Apache-2.0](LICENSE). The notices for the Rust code compiled into the npm package are in
+[`npm/THIRD_PARTY_NOTICES.txt`](npm/THIRD_PARTY_NOTICES.txt).
 
 ## Trade marks
 

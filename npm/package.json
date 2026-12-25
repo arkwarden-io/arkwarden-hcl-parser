@@ -33,7 +33,8 @@
   "files": [
     "index.js",
     "index.d.ts",
-    "dist"
+    "dist",
+    "THIRD_PARTY_NOTICES.txt"
   ],
   "engines": {
     "node": ">=20"
