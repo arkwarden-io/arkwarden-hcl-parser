@@ -52,6 +52,9 @@ jobs:
       - run: scripts/build-npm.sh
       - run: npm test
         working-directory: npm
+      # The ES module build, bundled as a browser app and as Node.js ESM would.
+      - run: npm ci --ignore-scripts && npm test
+        working-directory: tests/bundle
       - run: npm pack --dry-run
         working-directory: npm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

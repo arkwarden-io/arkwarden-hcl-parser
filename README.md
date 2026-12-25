@@ -20,7 +20,9 @@ syntax specification, and every change is checked against Terraform's own parser
 npm install @arkwarden/hcl-parser
 ```
 
-It runs on Node.js 20 or later and has no dependencies. Each release on npm carries a provenance
+It has no dependencies. The default entry is for Node.js 20 or later;
+[`@arkwarden/hcl-parser/web`](#use-in-a-browser-or-an-es-module-bundle) is for browsers and
+bundlers. Each release on npm carries a provenance
 statement that links it to the commit and workflow that built it. Versions are below 1.0: pin the
 version you test with.
 
@@ -72,6 +74,22 @@ Only the native syntax is read: Terraform and OpenTofu files ending in `.tf` or 
 JSON-syntax files (`.tf.json`) are not supported and throw a parse error that says so, so filter
 files by extension before calling `parse`.
 
+## Use in a browser or an ES module bundle
+
+`@arkwarden/hcl-parser/web` is the same parser as an ES module that uses nothing from Node.js.
+Load the WebAssembly module once, then call `parse` as above:
+
+```js
+import { init, parse } from "@arkwarden/hcl-parser/web";
+
+await init(); // fetches the .wasm file next to the module
+const { blocks } = parse(source);
+```
+
+`init` also takes a URL, a `Response` or the bytes. The file is exported as
+`@arkwarden/hcl-parser/parser.wasm` for a bundler that needs it named. `parse` throws until `init`
+has resolved.
+
 ## Use from Rust
 
 The crate is not on crates.io. Depend on a release tag:
@@ -104,7 +122,7 @@ randomly broken copies of the same files.
 ## Building
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). `scripts/build-npm.sh` builds the WebAssembly module and
-its Node.js glue into `npm/dist`. The module is about 300 KB.
+its glue, for Node.js and as an ES module, into `npm/dist`. The module is about 300 KB.
 
 ## Licence
 

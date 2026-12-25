@@ -35,6 +35,7 @@ cargo clippy --all-targets -- -D warnings
 cargo clippy --target wasm32-unknown-unknown -- -D warnings
 cargo test
 scripts/build-npm.sh && (cd npm && npm test)
+(cd tests/bundle && npm ci --ignore-scripts && npm test)
 ```
 
 A change to `Cargo.lock` also needs `node scripts/third-party.js`, which rewrites the licence
