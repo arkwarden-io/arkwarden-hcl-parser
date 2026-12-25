@@ -202,3 +202,55 @@ fn refuses_a_tree_deeper_than_the_limit() {
     let nested = "[".repeat(200) + &"]".repeat(200);
     assert!(parse_expression(&nested).is_err());
 }
+
+#[test]
+fn a_repeated_object_key_is_listed_each_time() {
+    let got = tree(
+        "{ a = 1, a = 2, \"a\" = 3, -x = 4, -x = 5, b == c ? d : e = 6, t.u + 1 = 7, f(a) = 8 }",
+    );
+    let items = got["items"].as_array().unwrap();
+    let keys: Vec<_> = items
+        .iter()
+        .map(|i| i["key"]["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "a",
+            "a",
+            "\"a\"",
+            "-x",
+            "-x",
+            "b == c ? d : e",
+            "t.u + 1",
+            "f(a)"
+        ]
+    );
+    // Each key reads as it does in an object that repeats none.
+    for item in items {
+        let alone = tree(&format!(
+            "{{ {} = 0 }}",
+            item["key"]["text"].as_str().unwrap()
+        ));
+        assert_eq!(item["key"], alone["items"][0]["key"]);
+    }
+    let values: Vec<_> = items
+        .iter()
+        .map(|i| i["value"]["value"].as_f64().unwrap())
+        .collect();
+    assert_eq!(values, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+}
+
+#[test]
+fn an_error_after_a_repeated_key_is_located_in_the_source() {
+    let err = parse("a = { k = 1, k = 2 }\nb = {\n  k = 1, k = @ }\n").unwrap_err();
+    assert_eq!((err.line, err.column), (3, 14), "{err}");
+    // A repeated attribute is still an error, as in Terraform.
+    assert!(parse("a = 1\na = 2\n").is_err());
+}
+
+#[test]
+fn a_repeated_object_key_is_found_across_crlf_line_breaks() {
+    let source = "a = { k = 1, k = 2 }\r\nb \"c\" { d = {\r\n  k = 1\r\n  k = 2\r\n} }\r\n";
+    assert_eq!(parse(source).unwrap().blocks.len(), 1);
+}

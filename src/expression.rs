@@ -12,7 +12,7 @@ use hcl_edit::template::{Directive, Element, Template};
 use hcl_edit::{Decorated, Ident, Span};
 use serde::Serialize;
 
-use crate::{LineIndex, ParseError, Range, check_size, lexical, position_error};
+use crate::{LineIndex, ParseError, Range, check_size, lexical, parse_body, position_error};
 
 /// How deep the tree of [`parse_expression`] may be, the root included. A chain of
 /// binary operators, `a + b + c`, is one level for each operator.
@@ -177,10 +177,7 @@ pub fn parse_expression(source: &str) -> Result<Expr, ParseError> {
     let text = format!("{PREFIX}{source}\n");
     let fail =
         |at: usize, message: &str| position_error(source, at.saturating_sub(PREFIX.len()), message);
-    let mut rewrite = lexical::scan(&text).map_err(|err| fail(err.at, &err.message))?;
-    let parsed = rewrite.apply(&text);
-    let body = hcl_edit::parser::parse_body(&parsed)
-        .map_err(|err| fail(rewrite.original(err.location().offset()), err.message()))?;
+    let (body, rewrite) = parse_body(&text).map_err(|(at, message)| fail(at, &message))?;
     let mut structures = body.iter();
     let (first, second) = (structures.next(), structures.next());
     let (Some(Structure::Attribute(attribute)), None) = (first, second) else {
@@ -310,7 +307,7 @@ impl Tree<'_> {
                             },
                             range: self.range(ident)?,
                         },
-                        ObjectKey::Expression(expr) => self.expr(expr, next)?,
+                        ObjectKey::Expression(expr) => as_key(self.expr(expr, next)?),
                     };
                     let value = self.expr(value.expr(), next)?;
                     let range = Range {
@@ -480,6 +477,58 @@ impl Tree<'_> {
         }
         Ok(parts)
     }
+}
+
+/// Takes off the prefix that told a repeated key apart (see
+/// [`lexical::with_unique_keys`]): the leftmost operand, which alone has no source.
+fn as_key(expr: Expr) -> Expr {
+    let mut prefixed = false;
+    let key = without_prefix(expr, &mut prefixed);
+    // A bare name is a string, as it is without the prefix.
+    match key.kind {
+        ExprKind::Variable { name } if prefixed => Expr {
+            kind: ExprKind::String { value: name },
+            range: key.range,
+        },
+        _ => key,
+    }
+}
+
+fn without_prefix(mut expr: Expr, prefixed: &mut bool) -> Expr {
+    match expr.kind {
+        ExprKind::Binary {
+            operator,
+            left,
+            right,
+        } => {
+            if left.range.start == left.range.end {
+                *prefixed = true;
+                return *right;
+            }
+            let left = Box::new(without_prefix(*left, prefixed));
+            expr.range.start = left.range.start;
+            expr.kind = ExprKind::Binary {
+                operator,
+                left,
+                right,
+            };
+        }
+        ExprKind::Conditional {
+            condition,
+            true_result,
+            false_result,
+        } => {
+            let condition = Box::new(without_prefix(*condition, prefixed));
+            expr.range.start = condition.range.start;
+            expr.kind = ExprKind::Conditional {
+                condition,
+                true_result,
+                false_result,
+            };
+        }
+        _ => {}
+    }
+    expr
 }
 
 fn name_of(ident: Option<&Decorated<Ident>>) -> Option<std::string::String> {

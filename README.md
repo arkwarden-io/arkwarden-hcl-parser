@@ -65,11 +65,11 @@ but not towards `column`.
 The source is read as Terraform reads it: a line break inside a quoted string or label, a carriage
 return that does not start a line break, a heredoc whose end marker has no line break after it, a
 dot followed by a line break and `x.0.1` (Terraform reads `0.1` as a number) are errors, and a
-heredoc ends where Terraform ends it. The parser underneath is stricter than Terraform's in a few
-places, and a file that depends on one throws a normal parse error although Terraform reads it:
-blocks or expressions nested more than 64 levels deep, more than 128 chained binary operators, an
-object that repeats a key, a number such as `1e99999` that is out of range, and a legacy index
-written with an exponent or leading zeros (`x.1e5`, `x.007`).
+heredoc ends where Terraform ends it. An object may repeat a key, as in Terraform. The parser
+underneath is stricter than Terraform's in a few places, and a file that depends on one throws a
+normal parse error although Terraform reads it: blocks or expressions nested more than 64 levels
+deep, more than 128 chained binary operators, a number such as `1e99999` that is out of range, and a
+legacy index written with an exponent or leading zeros (`x.1e5`, `x.007`).
 
 Only the native syntax is read: Terraform and OpenTofu files ending in `.tf` or `.tofu`.
 JSON-syntax files (`.tf.json`) are not supported and throw a parse error that says so, so filter
@@ -141,7 +141,7 @@ randomly broken copies of the same files.
 ## Building
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). `scripts/build-npm.sh` builds the WebAssembly module and
-its glue, for Node.js and as an ES module, into `npm/dist`. The module is about 300 KB.
+its glue, for Node.js and as an ES module, into `npm/dist`. The module is about 330 KB.
 
 ## Licence
 
