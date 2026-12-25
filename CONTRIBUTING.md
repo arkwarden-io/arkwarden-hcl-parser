@@ -46,6 +46,8 @@ Terraform, and `scripts/mutational.sh` clean over randomly broken copies of them
 jq): they compare this parser with HashiCorp's own, file by file, down to the line, column, offset
 and expression text of every block and attribute. Add the smallest file that shows a difference to
 `tests/fixtures/valid` (Terraform accepts it) or `tests/fixtures/invalid` (it rejects it).
+`scripts/corpus.sh DIR` fetches the Terraform that CI uses; `scripts/corpus.sh DIR --main` takes the
+latest instead and prints the new lines for `scripts/corpus.txt`.
 
 Use a [Conventional Commits](https://www.conventionalcommits.org) title, for example
 `fix(parse): keep the range of a block whose closing brace ends the file`.

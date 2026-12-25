@@ -1,0 +1,32 @@
+name: corpus
+
+# The differential test of ci.yml over the main branches of the corpus repositories
+# instead of the pinned commits, so that new Terraform which this parser reads
+# differently from Terraform is found. The run prints the commits it took.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: oracle/go.mod
+          cache: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: scripts/corpus.sh corpus --main
+      - run: scripts/differential.sh tests/fixtures corpus/refactor corpus/import corpus/runbooks corpus/diagram
+      # Broken files: the two parsers must agree on which are valid, and on what the valid ones hold.
+      - run: scripts/mutational.sh 1 4000 tests/fixtures corpus/refactor corpus/import corpus/runbooks corpus/diagram

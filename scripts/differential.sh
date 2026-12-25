@@ -20,12 +20,12 @@ root=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-(cd oracle && go build -o "$work/oracle" .)
+(cd oracle && go build -o "$work/oracle" . && go build -o "$work/shrink" ./shrink)
 cargo build --quiet --locked --release --example dump
 
 : > "$work/files"
 for dir in "$@"; do
-  find "$dir" -name '*.tf' -type f -print0 >> "$work/files"
+  find "$dir" -name '*.tf' -type f -print0 | LC_ALL=C sort -z >> "$work/files"
 done
 count=$(tr -cd '\0' < "$work/files" | wc -c)
 if [ "$count" -eq 0 ]; then
@@ -36,14 +36,41 @@ fi
 xargs -0 "$work/oracle" < "$work/files" | jq -S -c . > "$work/hashicorp.jsonl"
 xargs -0 "$root/target/release/examples/dump" < "$work/files" | jq -S -c . > "$work/dump.jsonl"
 
-# Known limits of the parser underneath (see the README): it rejects anything nested
-# more than 64 levels or with more than 128 chained binary operators, which
-# Terraform's parser accepts. A file outside tests/fixtures
-# that only this crate rejects, for one of those reasons, is set aside and counted.
-jq -c -n --slurpfile hashicorp "$work/hashicorp.jsonl" '
+# Known limits of the parser underneath (see the README). A file outside
+# tests/fixtures that only this crate rejects, for one of them, is set aside and
+# counted.
+#
+# A number too large for a 64-bit float: the parser does not name it in its error, so
+# compare the file again with those literals, and nothing else, made small (oracle/
+# shrink). It is set aside only if the two parsers then agree on all of it.
+jq -r -n --slurpfile hashicorp "$work/hashicorp.jsonl" '
+  foreach inputs as $ours (-1; . + 1;
+    select($ours.error and ($hashicorp[.].error | not) and
+      ($ours.file | test("(^|/)tests/fixtures/") | not)) | $ours.file)' \
+  "$work/dump.jsonl" > "$work/rejected"
+mkdir "$work/shrunk"
+: > "$work/numbers"
+if [ -s "$work/rejected" ]; then
+  tr '\n' '\0' < "$work/rejected" | xargs -0 "$work/shrink" -out "$work/shrunk" > /dev/null
+  for copy in "$work"/shrunk/*.tf; do
+    [ -e "$copy" ] || continue
+    theirs=$("$work/oracle" "$copy" | jq -S -c 'del(.file)')
+    ours=$("$root/target/release/examples/dump" "$copy" | jq -S -c 'del(.file, .reason)')
+    if [ "$theirs" = "$ours" ]; then
+      n=${copy##*/s}
+      sed -n "$((10#${n%.tf} + 1))p" "$work/rejected" >> "$work/numbers"
+    fi
+  done
+fi
+
+# The other two name themselves: the parser rejects anything nested more than 64
+# levels or with more than 128 chained binary operators.
+jq -c -n --slurpfile hashicorp "$work/hashicorp.jsonl" --rawfile numbers "$work/numbers" '
+  ($numbers | split("\n")) as $numbers |
   foreach inputs as $ours (-1; . + 1; [., $ours]) | . as [$i, $ours] | $hashicorp[$i] as $theirs |
   ($ours.error and ($theirs.error | not) and ($ours.file | test("(^|/)tests/fixtures/") | not) and
-   ($ours.reason | test("nesting depth|chained binary operators"))) as $known |
+   (($ours.reason | test("nesting depth|chained binary operators")) or
+    ($ours.file | IN($numbers[])))) as $known |
   {skipped: $known, record: (if $known then $theirs else $ours | del(.reason) end)}' \
   "$work/dump.jsonl" > "$work/compared.jsonl"
 jq -c .record "$work/compared.jsonl" > "$work/arkwarden.jsonl"
