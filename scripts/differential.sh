@@ -25,7 +25,7 @@ cargo build --quiet --locked --release --example dump
 
 : > "$work/files"
 for dir in "$@"; do
-  find "$dir" -name '*.tf' -type f -print0 >> "$work/files"
+  find "$dir" -name '*.tf' -type f -print0 | LC_ALL=C sort -z >> "$work/files"
 done
 count=$(tr -cd '\0' < "$work/files" | wc -c)
 if [ "$count" -eq 0 ]; then

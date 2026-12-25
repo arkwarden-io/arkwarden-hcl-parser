@@ -93,8 +93,8 @@ jobs:
 
   # Differential test against HashiCorp's own parser (oracle/) over the hand-written
   # fixtures and the Terraform in the public ArkWarden repositories, and over randomly
-  # broken copies of both. Their main branches move, so a new file that this parser
-  # reads differently from Terraform fails here.
+  # broken copies of both. The repositories are pinned (scripts/corpus.txt), so a run
+  # can be repeated; corpus.yml runs the same over their main branches.
   differential:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -104,31 +104,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: arkwarden-io/arkwarden-refactor
-          path: corpus/refactor
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: arkwarden-io/arkwarden-import
-          path: corpus/import
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: arkwarden-io/arkwarden-runbooks
-          path: corpus/runbooks
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: arkwarden-io/arkwarden-diagram
-          path: corpus/diagram
-          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: oracle/go.mod
           cache: false
       - run: rustup show active-toolchain || rustup toolchain install
+      - run: scripts/corpus.sh corpus
       - run: scripts/differential_test.sh
       - run: scripts/differential.sh tests/fixtures corpus/refactor corpus/import corpus/runbooks corpus/diagram
       # Broken files: the two parsers must agree on which are valid, and on what the valid ones hold.

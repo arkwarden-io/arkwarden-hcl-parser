@@ -134,7 +134,8 @@ given directories with both and fails on any difference in which files are valid
 labels, attribute names and expression text, or in the line, column, offset and byte of the start
 and end of each of them. The oracle works out columns and offsets itself, in UTF-16 code units, so a
 position bug here shows up. CI runs it over the Terraform in ArkWarden Refactor, Import, Runbooks
-and Diagram (over 1,000 files) and over the hand-written cases in `tests/fixtures/`: `valid/` holds
+and Diagram (over 1,000 files, at the commits pinned in `scripts/corpus.txt`, and weekly at their
+main branches) and over the hand-written cases in `tests/fixtures/`: `valid/` holds
 files Terraform accepts (byte order mark, CRLF, astral characters, heredocs, escaped labels,
 templates) and `invalid/` holds files it rejects. `scripts/mutational.sh` repeats the comparison over
 randomly broken copies of the same files. A file that only this parser rejects because of the nesting,
