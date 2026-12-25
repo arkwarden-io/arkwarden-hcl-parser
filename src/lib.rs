@@ -11,12 +11,18 @@
 //! UTF-16 code units from the start of the source (so `source.slice(start.offset,
 //! end.offset)` returns the text), `line` and `column` are 1-based and `column`
 //! also counts UTF-16 code units. `byte` is the UTF-8 byte offset, for Rust callers.
-//! Expressions are returned as their source text: nothing is evaluated.
+//! [`parse`] returns expressions as their source text, and [`parse_expression`] returns
+//! the structure of one. Nothing is evaluated.
 
 use hcl_edit::Span;
 use hcl_edit::structure::{BlockLabel, Body, Structure};
 use serde::Serialize;
 
+pub use expression::{
+    Expr, ExprKind, MAX_EXPRESSION_DEPTH, ObjectItem, TemplatePart, TraversalStep, parse_expression,
+};
+
+mod expression;
 mod lexical;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -120,56 +126,84 @@ pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 /// lenient: a line break in a quoted string or label, a carriage return that does not
 /// start a line break, a heredoc whose end marker has no line break after it, a dot
 /// followed by a line break and `.0.1` (Terraform reads `0.1` as a number) are errors.
+/// An object may repeat a key, as in Terraform.
 /// The underlying parser is stricter than Terraform's in a few places, and rejects
 /// source Terraform accepts: blocks and expressions nested more than 64 deep, more
-/// than 128 chained binary operators, an object that repeats a key, a number such as
+/// than 128 chained binary operators, a number such as
 /// `1e99999` that is out of range, and a legacy index written with an exponent or
 /// leading zeros (`x.1e5`, `x.007`).
 ///
 /// Only the native syntax is read, not JSON syntax (`.tf.json`).
 pub fn parse(source: &str) -> Result<Document, ParseError> {
-    if source.len() > MAX_SOURCE_BYTES {
-        return Err(ParseError {
-            message: format!(
-                "the source is {} bytes, over the limit of {MAX_SOURCE_BYTES} bytes",
-                source.len()
-            ),
-            line: 1,
-            column: 1,
-        });
-    }
+    check_size(source)?;
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
     let bom = source.len() - text.len();
     let fail = |at: usize, message: &str| error_at(text, at, message);
-    let mut rewrite = lexical::scan(text).map_err(|err| fail(err.at, &err.message))?;
-    let parsed = rewrite.apply(text);
-    let body = hcl_edit::parser::parse_body(&parsed)
-        .map_err(|err| fail(rewrite.original(err.location().offset()), err.message()))?;
+    let (body, rewrite) = parse_body(text).map_err(|(at, message)| fail(at, &message))?;
     let index = LineIndex::new(source, bom);
     let (attributes, blocks) = convert_body(&body, text, &index, &rewrite)?;
     Ok(Document { attributes, blocks })
 }
 
+fn check_size(source: &str) -> Result<(), ParseError> {
+    if source.len() <= MAX_SOURCE_BYTES {
+        return Ok(());
+    }
+    Err(ParseError {
+        message: format!(
+            "the source is {} bytes, over the limit of {MAX_SOURCE_BYTES} bytes",
+            source.len()
+        ),
+        line: 1,
+        column: 1,
+    })
+}
+
+/// Has `hcl-edit` read `text` as Terraform does. Returns the tree and the changes made
+/// to the text, to map its positions back, or the offset in `text` of an error.
+fn parse_body(text: &str) -> Result<(Body, lexical::Rewrite), (usize, String)> {
+    let read = |scanned: Result<lexical::Rewrite, lexical::LexError>| {
+        let mut rewrite = scanned.map_err(|err| (err.at, err.message))?;
+        let parsed = rewrite.apply(text);
+        match hcl_edit::parser::parse_body(&parsed) {
+            Ok(body) => Ok((body, rewrite)),
+            Err(err) => Err((
+                rewrite.original(err.location().offset()),
+                err.message().to_owned(),
+            )),
+        }
+    };
+    match read(lexical::scan(text)) {
+        // Terraform accepts it, and takes the last: read again with the keys told
+        // apart. Once is enough however many there are.
+        Err((_, message)) if message.contains("redefined object key") => {
+            read(lexical::with_unique_keys(text))
+        }
+        other => other,
+    }
+}
+
 /// An error at a byte offset of `text`, with its line and its column in UTF-16 units.
 fn error_at(text: &str, at: usize, message: &str) -> ParseError {
     // Native syntax never starts with a brace: this is `.tf.json`.
-    let json = text.trim_start().starts_with('{');
-    let (at, message) = if json {
+    if text.trim_start().starts_with('{') {
         let brace = text.len() - text.trim_start().len();
-        (
+        return position_error(
+            text,
             brace,
             "this looks like JSON syntax (.tf.json), which is not supported: only the \
-             native HCL syntax is read"
-                .to_owned(),
-        )
-    } else {
-        (at, message.to_owned())
-    };
+             native HCL syntax is read",
+        );
+    }
+    position_error(text, at, message)
+}
+
+fn position_error(text: &str, at: usize, message: &str) -> ParseError {
     let at = text.floor_char_boundary(at.min(text.len()));
     let before = &text[..at];
     let line_start = before.rfind('\n').map_or(0, |n| n + 1);
     ParseError {
-        message,
+        message: message.to_owned(),
         line: to_u32(before.matches('\n').count() + 1),
         column: to_u32(text[line_start..at].encode_utf16().count() + 1),
     }

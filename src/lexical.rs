@@ -5,7 +5,7 @@
 //!
 //! The scan follows the lexical rules of the native syntax: comments, quoted
 //! strings, heredocs, template interpolations and directives, brackets and numbers.
-//! It does not parse. It does two things:
+//! It does not parse. It does two things, and for [`with_unique_keys`] a third:
 //!
 //! - It finds text Terraform rejects and `hcl-edit` accepts: a line break inside a
 //!   quoted string or label, a carriage return that does not start a line break, a
@@ -17,6 +17,8 @@
 //!   (turned into a space, same length), a heredoc with nothing in it (given an empty
 //!   line, so that `hcl-edit` sees its end marker) and an end-marker lookalike inside
 //!   a heredoc (given one more character, so that it is not taken for the end).
+//! - It finds where every object key starts, so that each can be given a different
+//!   prefix: Terraform accepts a key that is repeated, `hcl-edit` does not.
 //!
 //! The scan is linear and never panics, whatever the input. Run on text `hcl-edit`
 //! has rejected, its answer is only used to say where something is unterminated.
@@ -112,7 +114,7 @@ impl Rewrite {
 /// One construct the scan is inside of.
 enum Frame<'a> {
     /// `(`, `[` or `{` in code.
-    Bracket { open: u8, at: usize },
+    Bracket { open: u8, at: usize, holds: Holds },
     /// `${` or `%{` in a quoted string or heredoc; code until its `}`.
     Interpolation { at: usize },
     /// A quoted string, after its opening quote.
@@ -126,6 +128,28 @@ enum Frame<'a> {
         /// The next line is the first one.
         first: bool,
     },
+}
+
+/// What is between a pair of brackets.
+#[derive(Clone, Copy)]
+enum Holds {
+    /// The body of a block.
+    Body,
+    /// The items of an object, and whether a key may start here.
+    Object(Key),
+    /// Anything else.
+    Expression,
+}
+
+/// Where the scan is in the items of an object.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Key {
+    /// The first key, or `for`, comes next.
+    First,
+    /// A key comes next.
+    Next,
+    /// Inside a key or a value.
+    No,
 }
 
 /// What the scan is reading, from the innermost open construct.
@@ -151,6 +175,17 @@ fn is_blank(byte: u8) -> bool {
 
 /// Scans `text`, and returns what to change in it, or what is wrong with it.
 pub(crate) fn scan(text: &str) -> Result<Rewrite, LexError> {
+    walk(text, false)
+}
+
+/// [`scan`], and also puts `_1+`, `_2+` and so on before the object keys, so that no
+/// two are equal to `hcl-edit`. The prefixes are not in the original text: the tree
+/// gives each an empty range there.
+pub(crate) fn with_unique_keys(text: &str) -> Result<Rewrite, LexError> {
+    walk(text, true)
+}
+
+fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
     let bytes = text.as_bytes();
     let len = bytes.len();
     let at = |i: usize| bytes.get(i).copied();
@@ -158,6 +193,9 @@ pub(crate) fn scan(text: &str) -> Result<Rewrite, LexError> {
     let mut frames: Vec<Frame> = Vec::new();
     // A closing bracket that closes nothing: `hcl-edit` reports that one better.
     let mut stray_close = false;
+    // In a body, whether the line has had its `=`: a `{` after it is an object.
+    let mut assigned = false;
+    let mut keys = 0usize;
     let mut i = 0;
     while i < len {
         if frames.len() > MAX_OPEN {
@@ -196,7 +234,50 @@ pub(crate) fn scan(text: &str) -> Result<Rewrite, LexError> {
             }
             Mode::Code => {
                 let b = bytes[i];
+                let in_body = matches!(
+                    frames.last(),
+                    None | Some(Frame::Bracket {
+                        holds: Holds::Body,
+                        ..
+                    })
+                );
+                if let Some(Frame::Bracket {
+                    holds: holds @ Holds::Object(Key::First | Key::Next),
+                    ..
+                }) = frames.last_mut()
+                    && !matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'#' | b',' | b'}')
+                    && !(b == b'/' && matches!(at(i + 1), Some(b'/' | b'*')))
+                {
+                    if matches!(*holds, Holds::Object(Key::First)) && starts_for(&bytes[i..]) {
+                        *holds = Holds::Expression;
+                    } else {
+                        *holds = Holds::Object(Key::No);
+                        if unique_keys {
+                            keys += 1;
+                            let prefix = format!("_{keys}+");
+                            let inserts = prefix.bytes().map(|byte| Edit::Insert(i, byte));
+                            rewrite.edits.extend(inserts);
+                        }
+                    }
+                }
+                let newline = b == b'\n' || (b == b'\r' && at(i + 1) == Some(b'\n'));
+                if newline || b == b',' {
+                    if newline && in_body {
+                        assigned = false;
+                    }
+                    if let Some(Frame::Bracket {
+                        holds: holds @ Holds::Object(_),
+                        ..
+                    }) = frames.last_mut()
+                    {
+                        *holds = Holds::Object(Key::Next);
+                    }
+                }
                 match b {
+                    b'=' => {
+                        assigned = true;
+                        i += 1;
+                    }
                     b' ' | b'\t' | b'\n' => i += 1,
                     b'\r' => {
                         if at(i + 1) == Some(b'\n') {
@@ -224,7 +305,19 @@ pub(crate) fn scan(text: &str) -> Result<Rewrite, LexError> {
                         i = heredoc_start(text, i, &mut frames);
                     }
                     b'(' | b'[' | b'{' => {
-                        frames.push(Frame::Bracket { open: b, at: i });
+                        let holds = match b {
+                            b'{' if in_body && !assigned => Holds::Body,
+                            b'{' => Holds::Object(Key::First),
+                            _ => Holds::Expression,
+                        };
+                        if matches!(holds, Holds::Body) {
+                            assigned = false;
+                        }
+                        frames.push(Frame::Bracket {
+                            open: b,
+                            at: i,
+                            holds,
+                        });
                         i += 1;
                     }
                     b')' | b']' | b'}' => {
@@ -236,7 +329,15 @@ pub(crate) fn scan(text: &str) -> Result<Rewrite, LexError> {
                             _ => false,
                         };
                         if closes {
-                            frames.pop();
+                            if matches!(
+                                frames.pop(),
+                                Some(Frame::Bracket {
+                                    holds: Holds::Body,
+                                    ..
+                                })
+                            ) {
+                                assigned = false;
+                            }
                         } else {
                             stray_close = true;
                         }
@@ -273,12 +374,17 @@ pub(crate) fn scan(text: &str) -> Result<Rewrite, LexError> {
             *at,
             "unterminated template interpolation or directive: its closing brace is missing",
         )),
-        Some(Frame::Bracket { open, at }) if !stray_close => Err(LexError::new(
+        Some(Frame::Bracket { open, at, .. }) if !stray_close => Err(LexError::new(
             *at,
             format!("unclosed `{}`", char::from(*open)),
         )),
         Some(Frame::Bracket { .. }) => Ok(rewrite),
     }
+}
+
+/// Whether an object that starts like this is a `for` expression, as `hcl-edit` tells.
+fn starts_for(rest: &[u8]) -> bool {
+    rest.starts_with(b"for") && matches!(rest.get(3), Some(b' ' | b'\t' | b'#' | b'/' | b'\n'))
 }
 
 /// At a `$` or `%` in a quoted string or heredoc: skips an escaped `$${` or `%%{`,

@@ -36,14 +36,14 @@ fi
 xargs -0 "$work/oracle" < "$work/files" | jq -S -c . > "$work/hashicorp.jsonl"
 xargs -0 "$root/target/release/examples/dump" < "$work/files" | jq -S -c . > "$work/dump.jsonl"
 
-# Known limits of the parser underneath (see the README): it rejects an object that
-# repeats a key and anything nested more than 64 levels or with more than 128 chained
-# binary operators, which Terraform's parser accepts. A file outside tests/fixtures
+# Known limits of the parser underneath (see the README): it rejects anything nested
+# more than 64 levels or with more than 128 chained binary operators, which
+# Terraform's parser accepts. A file outside tests/fixtures
 # that only this crate rejects, for one of those reasons, is set aside and counted.
 jq -c -n --slurpfile hashicorp "$work/hashicorp.jsonl" '
   foreach inputs as $ours (-1; . + 1; [., $ours]) | . as [$i, $ours] | $hashicorp[$i] as $theirs |
   ($ours.error and ($theirs.error | not) and ($ours.file | test("(^|/)tests/fixtures/") | not) and
-   ($ours.reason | test("redefined object key|nesting depth|chained binary operators"))) as $known |
+   ($ours.reason | test("nesting depth|chained binary operators"))) as $known |
   {skipped: $known, record: (if $known then $theirs else $ours | del(.reason) end)}' \
   "$work/dump.jsonl" > "$work/compared.jsonl"
 jq -c .record "$work/compared.jsonl" > "$work/arkwarden.jsonl"

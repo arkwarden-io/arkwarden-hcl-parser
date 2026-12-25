@@ -35,7 +35,11 @@ cargo clippy --all-targets -- -D warnings
 cargo clippy --target wasm32-unknown-unknown -- -D warnings
 cargo test
 scripts/build-npm.sh && (cd npm && npm test)
+(cd tests/bundle && npm ci --ignore-scripts && npm test)
 ```
+
+A change to `Cargo.lock` also needs `node scripts/third-party.js`, which rewrites the licence
+notices the npm package ships; CI fails when they are out of date.
 
 A parsing change should also keep `scripts/differential.sh` clean over `tests/fixtures` and real
 Terraform, and `scripts/mutational.sh` clean over randomly broken copies of them (both need Go and

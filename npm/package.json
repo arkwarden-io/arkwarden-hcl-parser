@@ -28,12 +28,20 @@
     ".": {
       "types": "./index.d.ts",
       "default": "./index.js"
-    }
+    },
+    "./web": {
+      "types": "./web.d.mts",
+      "default": "./dist/web.mjs"
+    },
+    "./parser.wasm": "./dist/arkwarden_hcl_parser_bg.wasm"
   },
   "files": [
     "index.js",
     "index.d.ts",
-    "dist"
+    "wrap.js",
+    "web.d.mts",
+    "dist",
+    "THIRD_PARTY_NOTICES.txt"
   ],
   "engines": {
     "node": ">=20"

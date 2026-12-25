@@ -1,7 +1,7 @@
 # @arkwarden/hcl-parser
 
 Reads Terraform and OpenTofu files and returns every block and attribute with its exact position in
-the source. Written in Rust and compiled to WebAssembly; no dependencies; Node.js 20 or later.
+the source. Written in Rust and compiled to WebAssembly; no dependencies. The default entry is for Node.js 20 or later.
 
 ```sh
 npm install @arkwarden/hcl-parser
@@ -25,10 +25,22 @@ text) and `byte` (UTF-8). Expressions are returned as written and never evaluate
 throws an `Error` with `line`, `column` (UTF-16 code units) and `reason`; a source that is not a
 string throws a `TypeError`.
 
+`parseExpression(attribute.expression)` returns the structure of an expression: object items, tuple
+elements, template parts, traversals, function calls, operators, conditionals and `for` expressions,
+each with its range in the text. The types are in `index.d.ts`.
+
 `parse` is synchronous and refuses a source over 1 MiB (`MAX_SOURCE_BYTES`, also exported). A real
 Terraform file is a few tens of kilobytes; one of nothing but empty blocks takes about two seconds
 and 450 MB at the limit, so parse untrusted sources in a worker. Only the native syntax is read
 (`.tf`, `.tofu`), not `.tf.json`.
+
+In a browser, a worker or an ES module bundle, use `@arkwarden/hcl-parser/web`, which uses nothing
+from Node.js. Load the module once with `await init()` (it fetches the `.wasm` file next to it, or
+pass a URL, a `Response` or the bytes), then call `parse` as above:
+
+```js
+import { init, parse } from "@arkwarden/hcl-parser/web";
+```
 
 Its output is checked against `hashicorp/hcl`, the parser Terraform itself uses, over real Terraform,
 hand-written cases and broken copies of both. It rejects a few things that parser accepts, listed in

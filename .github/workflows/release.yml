@@ -90,6 +90,8 @@ jobs:
       - run: scripts/build-npm.sh
       - run: npm test
         working-directory: npm
+      - run: npm ci --ignore-scripts && npm test
+        working-directory: tests/bundle
       - name: Pack
         id: pack
         run: |

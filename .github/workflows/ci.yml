@@ -31,6 +31,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --locked
+      # The npm package ships third-party crates compiled in: their notices must match Cargo.lock.
+      - run: node scripts/third-party.js --check
 
   npm:
     runs-on: ubuntu-latest
@@ -50,6 +52,9 @@ jobs:
       - run: scripts/build-npm.sh
       - run: npm test
         working-directory: npm
+      # The ES module build, bundled as a browser app and as Node.js ESM would.
+      - run: npm ci --ignore-scripts && npm test
+        working-directory: tests/bundle
       - run: npm pack --dry-run
         working-directory: npm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

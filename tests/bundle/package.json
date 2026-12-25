@@ -1,0 +1,11 @@
+{
+  "name": "bundle-test",
+  "private": true,
+  "description": "Bundles the built npm package as a browser app and as Node.js ESM would.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

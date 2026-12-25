@@ -46,6 +46,20 @@ updates:
       oracle:
         patterns: ["*"]
 
+  # esbuild, for the bundling test of the npm package.
+  - package-ecosystem: npm
+    directory: /tests/bundle
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/London
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    cooldown:
+      default-days: 7
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
