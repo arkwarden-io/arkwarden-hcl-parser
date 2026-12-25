@@ -266,8 +266,9 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                     if newline && in_body {
                         assigned = false;
                     }
+                    // `First` stays: the `for` of an expression may be on a later line.
                     if let Some(Frame::Bracket {
-                        holds: holds @ Holds::Object(_),
+                        holds: holds @ Holds::Object(Key::No | Key::Next),
                         ..
                     }) = frames.last_mut()
                     {
