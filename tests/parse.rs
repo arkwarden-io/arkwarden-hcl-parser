@@ -466,3 +466,13 @@ fn a_source_over_the_limit_is_an_error_before_it_is_parsed() {
     let wide = "日".repeat(MAX_SOURCE_BYTES / 3 + 1);
     assert!(parse(&format!("#{wide}\n")).is_err());
 }
+
+#[test]
+fn a_keyword_run_into_the_next_word_is_reported_where_it_is() {
+    let err = arkwarden_hcl_parser::parse("a = [\n  for k invar.l : 1\n]\n").unwrap_err();
+    assert_eq!(
+        (err.line, err.column, err.message.as_str()),
+        (2, 9, "expected the keyword `in`: put a space after it")
+    );
+    assert!(arkwarden_hcl_parser::parse_expression("[for k in var.l : k ifk]").is_err());
+}

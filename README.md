@@ -64,7 +64,8 @@ but not towards `column`.
 
 The source is read as Terraform reads it: a line break inside a quoted string or label, a carriage
 return that does not start a line break, a heredoc whose end marker has no line break after it, a
-dot followed by a line break and `x.0.1` (Terraform reads `0.1` as a number) are errors, and a
+dot followed by a line break, `x.0.1` (Terraform reads `0.1` as a number) and a keyword of a `for`
+expression or template directive run into the next word (`invar.l`, `ifk`) are errors, and a
 heredoc ends where Terraform ends it. An object may repeat a key, as in Terraform. The parser
 underneath is stricter than Terraform's in a few places, and a file that depends on one throws a
 normal parse error although Terraform reads it: blocks or expressions nested more than 64 levels
