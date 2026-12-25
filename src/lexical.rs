@@ -15,7 +15,8 @@
 //!   to feed `hcl-edit` an equivalent text: a bare carriage return inside a line
 //!   comment, which Terraform takes as part of the comment and `hcl-edit` as its end
 //!   (turned into a space, same length), a heredoc with nothing in it (given an empty
-//!   line, so that `hcl-edit` sees its end marker) and an end-marker lookalike inside
+//!   line, so that `hcl-edit` sees its end marker), a CRLF right after `for`
+//!   (turned into a space and a line feed) and an end-marker lookalike inside
 //!   a heredoc (given one more character, so that it is not taken for the end).
 //! - It finds where every object key starts, so that each can be given a different
 //!   prefix: Terraform accepts a key that is repeated, `hcl-edit` does not.
@@ -165,7 +166,7 @@ fn is_digit(byte: Option<u8>) -> bool {
 }
 
 // Identifier characters, as far as the scan cares: any non-ASCII byte counts.
-fn is_ident(byte: u8) -> bool {
+pub(crate) fn is_ident(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte >= 0x80
 }
 
@@ -354,7 +355,14 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                     }
                     b'0'..=b'9' => i = number(bytes, i)?,
                     _ if is_ident(b) => {
+                        let start = i;
                         while at(i).is_some_and(is_ident) {
+                            i += 1;
+                        }
+                        // `hcl-edit` does not take `for` at the end of a CRLF line as
+                        // the start of a `for` expression.
+                        if &bytes[start..i] == b"for" && bytes[i..].starts_with(b"\r\n") {
+                            rewrite.edits.push(Edit::Space(i));
                             i += 1;
                         }
                     }
@@ -384,7 +392,11 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
 
 /// Whether an object that starts like this is a `for` expression, as `hcl-edit` tells.
 fn starts_for(rest: &[u8]) -> bool {
-    rest.starts_with(b"for") && matches!(rest.get(3), Some(b' ' | b'\t' | b'#' | b'/' | b'\n'))
+    rest.starts_with(b"for")
+        && matches!(
+            rest.get(3),
+            Some(b' ' | b'\t' | b'#' | b'/' | b'\n' | b'\r')
+        )
 }
 
 /// At a `$` or `%` in a quoted string or heredoc: skips an escaped `$${` or `%%{`,

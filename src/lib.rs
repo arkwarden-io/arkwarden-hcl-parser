@@ -23,6 +23,7 @@ pub use expression::{
 };
 
 mod expression;
+mod keywords;
 mod lexical;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -125,7 +126,9 @@ pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 /// The source is checked as Terraform's parser checks it, where `hcl-edit` is more
 /// lenient: a line break in a quoted string or label, a carriage return that does not
 /// start a line break, a heredoc whose end marker has no line break after it, a dot
-/// followed by a line break and `.0.1` (Terraform reads `0.1` as a number) are errors.
+/// followed by a line break, `.0.1` (Terraform reads `0.1` as a number) and a keyword
+/// of a `for` expression or template directive run into the next word (`invar.l`) are
+/// errors.
 /// An object may repeat a key, as in Terraform.
 /// The underlying parser is stricter than Terraform's in a few places, and rejects
 /// source Terraform accepts: blocks and expressions nested more than 64 deep, more
@@ -166,7 +169,10 @@ fn parse_body(text: &str) -> Result<(Body, lexical::Rewrite), (usize, String)> {
         let mut rewrite = scanned.map_err(|err| (err.at, err.message))?;
         let parsed = rewrite.apply(text);
         match hcl_edit::parser::parse_body(&parsed) {
-            Ok(body) => Ok((body, rewrite)),
+            Ok(body) => {
+                keywords::check(&body, text, &rewrite)?;
+                Ok((body, rewrite))
+            }
             Err(err) => Err((
                 rewrite.original(err.location().offset()),
                 err.message().to_owned(),
