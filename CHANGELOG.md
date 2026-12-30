@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/arkwarden-io/arkwarden-hcl-parser/compare/v0.1.3...v0.1.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* refuse sources that would stall the parser and decode escapes in template directives ([#22](https://github.com/arkwarden-io/arkwarden-hcl-parser/issues/22)) ([cd053f4](https://github.com/arkwarden-io/arkwarden-hcl-parser/commit/cd053f4101fd07223889440c1f32edc59d63cc8fdedc6eff7790c0ca0bc2158c))
+
 ## [0.1.3](https://github.com/arkwarden-io/arkwarden-hcl-parser/compare/v0.1.2...v0.1.3) (2026-12-28)
 
 
