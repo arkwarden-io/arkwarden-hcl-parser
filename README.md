@@ -64,6 +64,13 @@ a worker with its own memory limit. The module keeps the memory it has grown to 
 process runs. If WebAssembly runs out of memory all the same, `parse` throws an `Error` that says
 so.
 
+To keep the time bounded, three shapes are refused before the parser underneath reads them: more
+than 10,000 object keys in one source, all objects together; too many long or complex keys in one object
+(a few thousand names or strings of 100 bytes, or some hundreds to a few thousand keys that are
+expressions); and very deep nesting of brackets or quoted strings that each follow two or more operators of
+one expression. Fewer keys are allowed inside such nesting, where each counts more than once. A
+source at these limits can still take a few seconds, so run untrusted sources in a worker with a deadline.
+
 A leading UTF-8 byte order mark is accepted, as in Terraform: it counts towards `offset` and `byte`
 but not towards `column`.
 
@@ -71,7 +78,8 @@ The source is read as Terraform reads it: a line break inside a quoted string or
 return that does not start a line break, a heredoc whose end marker has no line break after it, a
 dot followed by a line break, `x.0.1` (Terraform reads `0.1` as a number) and a keyword of a `for`
 expression or template directive run into the next word (`invar.l`, `ifk`) are errors, and a
-heredoc ends where Terraform ends it. An object may repeat a key, as in Terraform. The parser
+heredoc ends where Terraform ends it. A `%{ if }` or `%{ for }` that is not ended before its string
+or heredoc ends, and an invalid escape inside one, are errors. An object may repeat a key, as in Terraform. The parser
 underneath is stricter than Terraform's in a few places, and a file that depends on one throws a
 normal parse error although Terraform reads it: blocks or expressions nested more than 64 levels
 deep, more than 128 chained binary operators, a number such as `1e99999` that is out of range, and a

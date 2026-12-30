@@ -117,7 +117,10 @@ pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 
 /// Parses one HCL file.
 ///
-/// A source over [`MAX_SOURCE_BYTES`] is an error.
+/// A source over [`MAX_SOURCE_BYTES`] is an error. So is one with more than 10,000
+/// object keys (fewer inside the nesting that follows, or when the keys of one object are
+/// long or are expressions), or with very deep nesting of brackets or quoted strings that each follow
+/// two or more operators of one expression: `hcl-edit` would take far too long on it.
 ///
 /// A leading UTF-8 byte order mark is accepted, as Terraform accepts it: it counts
 /// towards `offset` and `byte` but not towards `column`, so the first token is still

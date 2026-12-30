@@ -1,9 +1,12 @@
 # Security Policy
 
-`@arkwarden/hcl-parser` parses Terraform files inside ArkWarden Refactor and ArkWarden Diagram, often in
-customer CI on code from pull requests. So a parser bug matters: input that makes it hang, crash or
+`@arkwarden/hcl-parser` is a published library that reads Terraform files. Programs that use it may
+run it in CI on code from pull requests. So a parser bug matters: input that makes it hang, crash or
 use unbounded memory, a file it reads differently from Terraform (a finding at the wrong line, or a
 block it misses), or a compromised release.
+
+`parse` is synchronous and its limits bound the work, not the time. Run untrusted sources in a worker
+with a deadline and its own memory limit, and treat a parse error as a failure, never as a clean file.
 
 ## Reporting a vulnerability
 

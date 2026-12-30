@@ -285,11 +285,11 @@ impl Tree<'_> {
             },
             Expression::StringTemplate(template) => ExprKind::Template {
                 heredoc: false,
-                parts: self.parts(template.iter(), false, next)?,
+                parts: self.parts(template.iter(), Text::Quoted, next)?,
             },
             Expression::HeredocTemplate(heredoc) => ExprKind::Template {
                 heredoc: true,
-                parts: self.parts(heredoc.template.iter(), true, next)?,
+                parts: self.parts(heredoc.template.iter(), Text::Heredoc, next)?,
             },
             Expression::Array(array) => ExprKind::Tuple {
                 items: array
@@ -425,7 +425,7 @@ impl Tree<'_> {
     fn parts<'t>(
         &self,
         elements: impl Iterator<Item = &'t Element>,
-        heredoc: bool,
+        text_kind: Text,
         depth: usize,
     ) -> Result<Vec<TemplatePart>, ParseError> {
         let mut parts = Vec::new();
@@ -434,17 +434,21 @@ impl Tree<'_> {
             let span = self.span(element)?;
             let range = self.index.range(span.clone());
             let next = depth + 1;
-            let nested = |template: &Template| self.parts(template.iter(), heredoc, next);
+            let inside = match text_kind {
+                Text::Heredoc => Text::Heredoc,
+                Text::Quoted | Text::QuotedDirective => Text::QuotedDirective,
+            };
+            let nested = |template: &Template| self.parts(template.iter(), inside, next);
             parts.push(match element {
                 Element::Literal(text) => {
                     // The line an empty heredoc is given so that it can be read.
                     if span.is_empty() {
                         continue;
                     }
-                    let value = if heredoc {
-                        self.source[span].to_owned()
-                    } else {
-                        text.value().clone()
+                    let value = match text_kind {
+                        Text::Heredoc => self.source[span].to_owned(),
+                        Text::Quoted => text.value().clone(),
+                        Text::QuotedDirective => decoded(text.value()),
                     };
                     TemplatePart::Literal { value, range }
                 }
@@ -477,6 +481,31 @@ impl Tree<'_> {
         }
         Ok(parts)
     }
+}
+
+/// Where the literals of a template are, which says what `hcl-edit` has done to them.
+#[derive(Clone, Copy)]
+enum Text {
+    /// A heredoc: taken from the source.
+    Heredoc,
+    /// A quoted string: its escapes are decoded.
+    Quoted,
+    /// A directive in a quoted string: its escapes are as written.
+    QuotedDirective,
+}
+
+/// `text` with its backslash escapes decoded. The scan has refused any other
+/// backslash.
+fn decoded(mut text: &str) -> std::string::String {
+    let mut out = std::string::String::with_capacity(text.len());
+    while let Some(at) = text.find('\\') {
+        out.push_str(&text[..at]);
+        let (c, length) = lexical::escape(&text.as_bytes()[at..]).unwrap_or(('\\', 1));
+        out.push(c);
+        text = &text[at + length..];
+    }
+    out.push_str(text);
+    out
 }
 
 /// Takes off the prefix that told a repeated key apart (see

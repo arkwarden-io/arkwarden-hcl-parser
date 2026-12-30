@@ -21,6 +21,17 @@
 //! - It finds where every object key starts, so that each can be given a different
 //!   prefix: Terraform accepts a key that is repeated, `hcl-edit` does not.
 //!
+//! It also bounds the work `hcl-edit` can be made to do, before it runs:
+//!
+//! - `hcl-edit` reads an operand that fails after two or more binary operators twice,
+//!   so the work doubles for each construct such an operand is inside of. The scan
+//!   weighs each byte by that factor and refuses a text over [`MAX_PARSE_COST`].
+//! - `hcl-edit` searches the keys of an object one by one, so the scan refuses more
+//!   than [`MAX_OBJECT_KEYS`] object keys in a text, each key counted by the same
+//!   factor as the bytes around it.
+//! - Comparing two keys that are expressions takes as long as they are long, so the
+//!   scan also refuses a text over [`MAX_KEY_COMPARE_COST`].
+//!
 //! The scan is linear and never panics, whatever the input. Run on text `hcl-edit`
 //! has rejected, its answer is only used to say where something is unterminated.
 
@@ -29,6 +40,24 @@ use std::borrow::Cow;
 /// How many constructs may be open at once before the scan gives up: `hcl-edit`
 /// rejects anything nested that deep, so nothing is lost and the stack stays small.
 const MAX_OPEN: usize = 1024;
+
+/// The most object keys in one text, all objects together: `hcl-edit` takes time
+/// that grows with the square of the keys of an object. A key counts twice over for
+/// every construct around it that `hcl-edit` may read twice.
+const MAX_OBJECT_KEYS: usize = 10_000;
+
+/// The most bytes `hcl-edit` may have to compare to tell apart the keys that are
+/// neither a name nor a plain string: each such key costs its length for every such
+/// key before it in its object, counted by the same factor as the bytes around it.
+/// A name or a plain string is compared far faster, so its bytes count for
+/// [`NAME_BYTES_PER_COMPARED`] times less.
+const MAX_KEY_COMPARE_COST: u64 = 20_000_000;
+
+const NAME_BYTES_PER_COMPARED: u64 = 64;
+
+/// The most a text may cost to parse: its bytes, each counted twice over for every
+/// construct around it that `hcl-edit` may read twice.
+const MAX_PARSE_COST: u64 = 2 * crate::MAX_SOURCE_BYTES as u64;
 
 /// What the scan found wrong.
 #[derive(Debug)]
@@ -116,10 +145,12 @@ impl Rewrite {
 enum Frame<'a> {
     /// `(`, `[` or `{` in code.
     Bracket { open: u8, at: usize, holds: Holds },
-    /// `${` or `%{` in a quoted string or heredoc; code until its `}`.
-    Interpolation { at: usize },
-    /// A quoted string, after its opening quote.
-    Quoted { at: usize },
+    /// `${` or `%{` in a quoted string or heredoc; code until its `}`. `head` is
+    /// true in a `%{` until its keyword is read.
+    Interpolation { at: usize, head: bool },
+    /// A quoted string, after its opening quote, and how many of its `%{ if }` and
+    /// `%{ for }` are not yet ended.
+    Quoted { at: usize, directives: u32 },
     /// A heredoc, after the line break that ends its first line.
     Heredoc {
         marker: &'a str,
@@ -128,7 +159,26 @@ enum Frame<'a> {
         line_start: bool,
         /// The next line is the first one.
         first: bool,
+        /// As for [`Frame::Quoted`].
+        directives: u32,
     },
+}
+
+/// What the parse cost depends on, for the text itself and for each open construct.
+#[derive(Clone, Copy, Default)]
+struct Level {
+    /// The binary operators of the chain being read.
+    operators: u32,
+    /// How many of the constructs around this one `hcl-edit` may read twice.
+    doublings: u32,
+    /// In an object, where the key being read starts.
+    key_start: Option<usize>,
+    /// The `?` of that key still waiting for their `:`.
+    conditionals: u32,
+    /// The keys of this object so far that are neither a name nor a plain string.
+    expression_keys: u64,
+    /// The names and plain strings so far.
+    name_keys: u64,
 }
 
 /// What is between a pair of brackets.
@@ -197,8 +247,16 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
     // In a body, whether the line has had its `=`: a `{` after it is an object.
     let mut assigned = false;
     let mut keys = 0usize;
+    // The same keys, each as many times as `hcl-edit` may read it.
+    let mut key_cost = 0u64;
+    // One more than `frames`: the first is the text itself.
+    let mut levels = vec![Level::default()];
+    let mut cost = 0u64;
+    let mut compare_cost = 0u64;
     let mut i = 0;
     while i < len {
+        let start_of_step = i;
+        let level = levels.last().copied().unwrap_or_default();
         if frames.len() > MAX_OPEN {
             return Ok(rewrite);
         }
@@ -212,9 +270,19 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                 let b = bytes[i];
                 match b {
                     b'"' => {
+                        // `hcl-edit` would read on past the quote, to the end of
+                        // the directive.
+                        if open_directives(&frames) > 0 {
+                            return Err(LexError::new(i, UNENDED_DIRECTIVE));
+                        }
                         frames.pop();
                         i += 1;
                     }
+                    // `hcl-edit` takes a backslash in a directive as it is written.
+                    b'\\' if open_directives(&frames) > 0 => match escape(&bytes[i..]) {
+                        Some((_, length)) => i += length,
+                        None => return Err(LexError::new(i, "invalid escape sequence")),
+                    },
                     b'\\' => match at(i + 1) {
                         Some(b'\n' | b'\r') | None => i += 1,
                         Some(_) => i += 2,
@@ -253,15 +321,81 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                         *holds = Holds::Expression;
                     } else {
                         *holds = Holds::Object(Key::No);
+                        keys += 1;
+                        key_cost = key_cost.saturating_add(1 << level.doublings.min(32));
+                        if keys > MAX_OBJECT_KEYS {
+                            return Err(LexError::new(
+                                i,
+                                format!("more than {MAX_OBJECT_KEYS} object keys"),
+                            ));
+                        }
+                        if key_cost > MAX_OBJECT_KEYS as u64 {
+                            return Err(LexError::new(i, TOO_MANY_NESTED_KEYS));
+                        }
+                        if let Some(level) = levels.last_mut() {
+                            level.key_start = Some(i);
+                            level.conditionals = 0;
+                        }
                         if unique_keys {
-                            keys += 1;
+                            // The prefix is one more operator before the key.
+                            if let Some(level) = levels.last_mut() {
+                                level.operators += 1;
+                            }
                             let prefix = format!("_{keys}+");
                             let inserts = prefix.bytes().map(|byte| Edit::Insert(i, byte));
                             rewrite.edits.extend(inserts);
                         }
                     }
                 }
+                if !matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'#' | b'~')
+                    && !(b == b'/' && matches!(at(i + 1), Some(b'/' | b'*')))
+                {
+                    directive_keyword(&mut frames, &bytes[i..]);
+                }
                 let newline = b == b'\n' || (b == b'\r' && at(i + 1) == Some(b'\n'));
+                if let Some(level) = levels.last_mut()
+                    && let Some(start) = level.key_start
+                {
+                    let ends_key = match b {
+                        b'=' => at(i + 1) != Some(b'='),
+                        b':' => at(i + 1) != Some(b':') && level.conditionals == 0,
+                        _ => newline || b == b',' || b == b'}',
+                    };
+                    if b == b'?' {
+                        level.conditionals += 1;
+                    } else if b == b':' && at(i + 1) != Some(b':') && !ends_key {
+                        level.conditionals -= 1;
+                    }
+                    if ends_key {
+                        level.key_start = None;
+                        let key = text[start..i].trim_end();
+                        let (before, per_compared) = if is_name_or_plain_string(key) {
+                            (&mut level.name_keys, NAME_BYTES_PER_COMPARED)
+                        } else {
+                            (&mut level.expression_keys, 1)
+                        };
+                        let compared = *before * key.len() as u64 / per_compared;
+                        *before += 1;
+                        compare_cost =
+                            compare_cost.saturating_add(compared << level.doublings.min(32));
+                        if compare_cost > MAX_KEY_COMPARE_COST {
+                            return Err(LexError::new(start, TOO_COSTLY_KEYS));
+                        }
+                    }
+                }
+                // A line break ends a chain of operators only where it ends a value.
+                let ends_value = matches!(
+                    frames.last(),
+                    None | Some(Frame::Bracket {
+                        holds: Holds::Body | Holds::Object(_),
+                        ..
+                    })
+                );
+                if (b == b',' || b == b'?' || (newline && ends_value))
+                    && let Some(level) = levels.last_mut()
+                {
+                    level.operators = 0;
+                }
                 if newline || b == b',' {
                     if newline && in_body {
                         assigned = false;
@@ -278,6 +412,18 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                 match b {
                     b'=' => {
                         assigned = true;
+                        let comparison = at(i + 1) == Some(b'=');
+                        if let Some(level) = levels.last_mut() {
+                            level.operators = if comparison { level.operators + 1 } else { 0 };
+                        }
+                        i += if comparison { 2 } else { 1 };
+                    }
+                    // `::` is part of a function name; a lone `:` ends a chain.
+                    b':' if at(i + 1) == Some(b':') => i += 2,
+                    b':' => {
+                        if let Some(level) = levels.last_mut() {
+                            level.operators = 0;
+                        }
                         i += 1;
                     }
                     b' ' | b'\t' | b'\n' => i += 1,
@@ -300,7 +446,10 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                         None => return Err(LexError::new(i, "unterminated comment")),
                     },
                     b'"' => {
-                        frames.push(Frame::Quoted { at: i });
+                        frames.push(Frame::Quoted {
+                            at: i,
+                            directives: 0,
+                        });
                         i += 1;
                     }
                     b'<' if at(i + 1) == Some(b'<') => {
@@ -355,6 +504,18 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                         i = dot(bytes, i, significant)?;
                     }
                     b'0'..=b'9' => i = number(bytes, i)?,
+                    // Binary operators, and unary ones, which only add to the count.
+                    b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' => {
+                        if let Some(level) = levels.last_mut() {
+                            level.operators += 1;
+                        }
+                        let two = match b {
+                            b'!' | b'<' | b'>' => at(i + 1) == Some(b'='),
+                            b'&' | b'|' => at(i + 1) == Some(b),
+                            _ => false,
+                        };
+                        i += if two { 2 } else { 1 };
+                    }
                     _ if is_ident(b) => {
                         let start = i;
                         while at(i).is_some_and(is_ident) {
@@ -371,15 +532,30 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                 }
             }
         }
+        // Each step opens or closes at most one construct.
+        cost = cost.saturating_add(((i - start_of_step) as u64) << level.doublings.min(32));
+        if cost > MAX_PARSE_COST {
+            return Err(LexError::new(start_of_step, TOO_COSTLY));
+        }
+        levels.truncate(frames.len() + 1);
+        if levels.len() <= frames.len()
+            && let Some(&outer) = levels.last()
+        {
+            levels.push(Level {
+                operators: 0,
+                doublings: outer.doublings + u32::from(outer.operators >= 2),
+                ..Level::default()
+            });
+        }
     }
     match frames.last() {
         None => Ok(rewrite),
-        Some(Frame::Quoted { at }) => Err(LexError::new(*at, "unterminated quoted string")),
+        Some(Frame::Quoted { at, .. }) => Err(LexError::new(*at, "unterminated quoted string")),
         Some(Frame::Heredoc { marker, at, .. }) => Err(LexError::new(
             *at,
             format!("unterminated heredoc: its end marker `{marker}` is missing"),
         )),
-        Some(Frame::Interpolation { at }) => Err(LexError::new(
+        Some(Frame::Interpolation { at, .. }) => Err(LexError::new(
             *at,
             "unterminated template interpolation or directive: its closing brace is missing",
         )),
@@ -388,6 +564,82 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
             format!("unclosed `{}`", char::from(*open)),
         )),
         Some(Frame::Bracket { .. }) => Ok(rewrite),
+    }
+}
+
+const TOO_COSTLY: &str = "too much nesting after binary operators to parse in reasonable time";
+
+const TOO_MANY_NESTED_KEYS: &str = "too many object keys inside nesting after binary operators \
+     to parse in reasonable time";
+
+const TOO_COSTLY_KEYS: &str =
+    "too many long or complex keys in one object to parse in reasonable time";
+
+const UNENDED_DIRECTIVE: &str =
+    "a template directive is not ended: `%{ endif }` or `%{ endfor }` is missing";
+
+/// How many directives of the innermost template are not yet ended.
+fn open_directives(frames: &[Frame]) -> u32 {
+    match frames.last() {
+        Some(Frame::Quoted { directives, .. } | Frame::Heredoc { directives, .. }) => *directives,
+        _ => 0,
+    }
+}
+
+/// At the first token after a `%{`: counts the directive it starts or ends in the
+/// template around it. `hcl-edit` reads the keyword off the front of a longer word.
+fn directive_keyword(frames: &mut [Frame], rest: &[u8]) {
+    let Some((Frame::Interpolation { head, .. }, outer)) = frames.split_last_mut() else {
+        return;
+    };
+    if !std::mem::replace(head, false) {
+        return;
+    }
+    let Some(Frame::Quoted { directives, .. } | Frame::Heredoc { directives, .. }) =
+        outer.last_mut()
+    else {
+        return;
+    };
+    if rest.starts_with(b"if") || rest.starts_with(b"for") {
+        *directives += 1;
+    } else if rest.starts_with(b"endif") || rest.starts_with(b"endfor") {
+        *directives = directives.saturating_sub(1);
+    }
+}
+
+/// The character a backslash escape at the start of `text` stands for, and the length
+/// of the escape. `None` if Terraform has no such escape.
+pub(crate) fn escape(text: &[u8]) -> Option<(char, usize)> {
+    let digits = match text.get(..2)? {
+        b"\\n" => return Some(('\n', 2)),
+        b"\\r" => return Some(('\r', 2)),
+        b"\\t" => return Some(('\t', 2)),
+        b"\\\"" => return Some(('"', 2)),
+        b"\\\\" => return Some(('\\', 2)),
+        b"\\u" => 4,
+        b"\\U" => 8,
+        _ => return None,
+    };
+    let hex = text.get(2..2 + digits)?;
+    if !hex.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let code = u32::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
+    Some((char::from_u32(code)?, 2 + digits))
+}
+
+/// Whether an object key is one `hcl-edit` compares as a single string.
+fn is_name_or_plain_string(key: &str) -> bool {
+    let quoted = key
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'));
+    match quoted {
+        Some(inner) => !inner.contains('"') && !inner.contains("${") && !inner.contains("%{"),
+        // Without the first test, `1-2-3` would pass for a name.
+        None if key.starts_with(|c: char| c == '-' || c.is_ascii_digit()) => {
+            key.bytes().all(|b| b.is_ascii_digit())
+        }
+        None => key.bytes().all(is_ident),
     }
 }
 
@@ -407,7 +659,10 @@ fn template_open(bytes: &[u8], i: usize, frames: &mut Vec<Frame>) -> usize {
     match (bytes.get(i + 1), bytes.get(i + 2)) {
         (Some(&next), Some(b'{')) if next == c => i + 3,
         (Some(b'{'), _) => {
-            frames.push(Frame::Interpolation { at: i });
+            frames.push(Frame::Interpolation {
+                at: i,
+                head: c == b'%',
+            });
             i + 2
         }
         _ => i + 1,
@@ -518,6 +773,7 @@ fn heredoc_start<'a>(text: &'a str, i: usize, frames: &mut Vec<Frame<'a>>) -> us
         at: i,
         line_start: true,
         first: true,
+        directives: 0,
     });
     j
 }
@@ -540,6 +796,7 @@ fn heredoc_step(
         marker,
         line_start,
         first,
+        directives,
         ..
     }) = frames.last_mut()
     else {
@@ -552,6 +809,10 @@ fn heredoc_step(
         let line = rest.find('\n').map_or(rest, |n| &rest[..=n]);
         let lead = line.len() - line.trim_start().len();
         if line.trim() == *marker {
+            // `hcl-edit` would read on past the marker, to the end of the directive.
+            if *directives > 0 {
+                return Err(LexError::new(i + lead, UNENDED_DIRECTIVE));
+            }
             if !line.ends_with('\n') {
                 return Err(LexError::new(
                     i + lead,
