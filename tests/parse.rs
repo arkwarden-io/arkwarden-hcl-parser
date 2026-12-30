@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use arkwarden_hcl_parser::parse;
+use arkwarden_hcl_parser::{parse, parse_expression};
 
 const SOURCE: &str = r#"# leading comment
 locals {
@@ -475,4 +475,134 @@ fn a_keyword_run_into_the_next_word_is_reported_where_it_is() {
         (2, 9, "expected the keyword `in`: put a space after it")
     );
     assert!(arkwarden_hcl_parser::parse_expression("[for k in var.l : k ifk]").is_err());
+}
+
+/// `levels` of nesting, each an operand after two binary operators, around an operand
+/// that cannot be read.
+fn nested_after_operators(open: &str, close: &str, levels: usize) -> String {
+    format!(
+        "a = {}1+1+<{}\n",
+        format!("1+1+{open}").repeat(levels),
+        close.repeat(levels)
+    )
+}
+
+#[test]
+fn nesting_after_operators_fails_quickly() {
+    let start = std::time::Instant::now();
+    for (open, close) in [("\"${", "}\""), ("(", ")")] {
+        for levels in [22, 40, 60] {
+            let source = nested_after_operators(open, close, levels);
+            let error = parse(&source).unwrap_err();
+            assert!(error.message.contains("too much nesting"), "{error}");
+            assert!(parse_expression(source[4..].trim_end()).is_err());
+        }
+    }
+    // A repeated key brings a second pass with one more operator before each key.
+    let keys = format!(
+        "a = {}1+<{}\nb = {{ k = 1, k = 2 }}\n",
+        "{ 1+".repeat(40),
+        " = 1 }".repeat(40)
+    );
+    assert!(parse(&keys).is_err());
+    // A large object is searched key by key each time it is read again.
+    let distinct: String = (0..10_000).map(|n| format!("k{n}=1,")).collect();
+    for items in [distinct, "a=1,".repeat(10_000)] {
+        for levels in [4, 5] {
+            let source = format!(
+                "a = {}{{{items}}}+1+<{}\n",
+                "1+1+(".repeat(levels),
+                ")".repeat(levels)
+            );
+            let error = parse(&source).unwrap_err();
+            assert!(error.message.starts_with("too many object keys"), "{error}");
+        }
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn ordinary_operators_and_nesting_are_read() {
+    let line = "a_N = var.a && !var.b && (var.c > 1 || length([for x in var.l : x - 1]) >= 0) \
+                ? \"${var.d}-${var.e}\" : core::max(1, 2, -3)\n";
+    let source: String = (0..2000)
+        .map(|n| line.replace("a_N", &format!("a_{n}")))
+        .collect();
+    assert_eq!(parse(&source).unwrap().attributes.len(), 2000);
+}
+
+#[test]
+fn too_many_object_keys_are_refused_quickly() {
+    let distinct: String = (0..40_000).map(|n| format!("k{n}=1\n")).collect();
+    let repeated = "a=1\n".repeat(40_000);
+    let spread = "a={k=1}\n";
+    let start = std::time::Instant::now();
+    for keys in [distinct, repeated] {
+        let error = parse(&format!("a={{\n{keys}}}\n")).unwrap_err();
+        assert_eq!(error.message, "more than 10000 object keys");
+        assert_eq!((error.line, error.column), (10_002, 1));
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    let many: String = (0..10_001)
+        .map(|n| spread.replace('a', &format!("a{n}")))
+        .collect();
+    assert!(parse(&many).is_err());
+    let allowed: String = (0..10_000).map(|n| format!("k{n}=1\n")).collect();
+    assert!(parse(&format!("a={{\n{allowed}}}\n")).is_ok());
+}
+
+const TOO_COSTLY_KEYS: &str =
+    "too many long or complex keys in one object to parse in reasonable time";
+
+/// `hcl-edit` compares keys that are expressions part by part, so fewer are allowed.
+#[test]
+fn many_keys_that_are_expressions_are_refused_quickly() {
+    let zeros = "0,".repeat(40);
+    let ones = "1-".repeat(40);
+    let shapes: [&dyn Fn(u32) -> String; 6] = [
+        &|n| format!("{ones}{n}=1,"),
+        &|n| format!("([{zeros}{n}])=1,"),
+        &|n| format!("(a[{n}])=1,"),
+        &|n| format!("a.b.c.d.e[{n}]: 1,"),
+        &|n| format!("\"name-${{var.x}}-{n}\" = 1\n"),
+        &|n| format!("x ? y : z{n} = 1\n"),
+    ];
+    let start = std::time::Instant::now();
+    for shape in shapes {
+        let items: String = (0..9_999).map(shape).collect();
+        let error = parse(&format!("a={{\n{items}}}\n")).unwrap_err();
+        assert_eq!(error.message, TOO_COSTLY_KEYS);
+    }
+    let long = "p".repeat(100);
+    let items: String = (0..9_000).map(|n| format!("\"{long}{n}\"=1,")).collect();
+    let error = parse(&format!("a={{{items}}}\n")).unwrap_err();
+    assert_eq!(error.message, TOO_COSTLY_KEYS);
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn ordinary_keys_that_are_expressions_are_read() {
+    let one: String = (0..400).map(|n| format!("(var.k[{n}]) = 1\n")).collect();
+    assert!(parse(&format!("a = {{\n{one}}}\n")).is_ok());
+    let many: String = (0..2_000)
+        .map(|n| format!("a{n} = {{ (var.k) = 1, \"${{var.p}}-b\": 2, \"c.d\" = 3 }}\n"))
+        .collect();
+    assert!(parse(&many).is_ok());
+    let plain: String = (0..9_999).map(|n| format!("\"a.b/{n}\" = 1\n")).collect();
+    assert!(parse(&format!("a = {{\n{plain}}}\n")).is_ok());
+}
+
+/// `hcl-edit` reads a directive's text past the closing quote or the end marker,
+/// which would hide what follows from the checks.
+#[test]
+fn a_directive_cannot_run_past_the_end_of_its_template() {
+    for source in [
+        "a = \"%{ if x }\" /* ${y} */ %{ endif }\"\n",
+        "a = <<E\n%{ if x }\nE\n%{ endif }\nE\n",
+        "a = \"%{ if x }\\${y}%{ endif }\"\n",
+        "a = \"%{ if x }\\q%{ endif }\"\n",
+    ] {
+        assert!(parse(source).is_err(), "{source:?}");
+    }
+    assert!(parse("a = \"%{~ /* c */ for x in y ~}\\\"${x}\\\\%{ endfor }\"\n").is_ok());
 }

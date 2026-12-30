@@ -29,7 +29,8 @@ string throws a `TypeError`.
 elements, template parts, traversals, function calls, operators, conditionals and `for` expressions,
 each with its range in the text. The types are in `index.d.ts`.
 
-`parse` is synchronous and refuses a source over 1 MiB (`MAX_SOURCE_BYTES`, also exported). A real
+`parse` is synchronous and refuses a source over 1 MiB (`MAX_SOURCE_BYTES`, also exported), more
+than 10,000 object keys (fewer when they are long or are expressions), and very deep nesting after operators. A real
 Terraform file is a few tens of kilobytes; one of nothing but empty blocks takes about two seconds
 and 450 MB at the limit, so parse untrusted sources in a worker. Only the native syntax is read
 (`.tf`, `.tofu`), not `.tf.json`.
