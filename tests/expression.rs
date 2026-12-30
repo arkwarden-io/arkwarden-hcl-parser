@@ -254,3 +254,22 @@ fn a_repeated_object_key_is_found_across_crlf_line_breaks() {
     let source = "a = { k = 1, k = 2 }\r\nb \"c\" { d = {\r\n  k = 1\r\n  k = 2\r\n} }\r\n";
     assert_eq!(parse(source).unwrap().blocks.len(), 1);
 }
+
+#[test]
+fn escapes_in_directive_bodies_are_decoded() {
+    for source in [
+        r#""%{ if true }\u0070ublic-read%{ endif }""#,
+        r#""%{ if false }x%{ else }\U00000070ublic-read%{ endif }""#,
+        r#""%{ for x in [1] }\u0070ublic-read%{ endfor }""#,
+    ] {
+        let tree = format!("{:?}", parse_expression(source).unwrap());
+        assert!(tree.contains(r#"value: "public-read""#), "{tree}");
+        assert!(!tree.contains(r"\\"), "{tree}");
+    }
+    let tree = format!(
+        "{:?}",
+        parse_expression(r#""%{ if true }\\u0070\n%{ endif }""#).unwrap()
+    );
+    assert!(tree.contains(r#"value: "\\u0070\n""#), "{tree}");
+    assert!(parse_expression(r#""%{ if true }\q%{ endif }""#).is_err());
+}
