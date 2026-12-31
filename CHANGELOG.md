@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.5](https://github.com/arkwarden-io/arkwarden-hcl-parser/compare/v0.1.4...v0.1.5) (2026-12-31)
+
+
+### Build & Dependencies
+
+* **deps:** bump golang.org/x/text from 0.31.0 to 0.39.0 in /oracle ([#24](https://github.com/arkwarden-io/arkwarden-hcl-parser/issues/24)) ([f9debc9](https://github.com/arkwarden-io/arkwarden-hcl-parser/commit/f9debc9398f30340b717ce346b15c98169604caadefdf24295763fd475f8ea9f))
+* **deps:** bump hcl-edit from 0.10.1 to 0.10.4 ([#26](https://github.com/arkwarden-io/arkwarden-hcl-parser/issues/26)) ([d89225a](https://github.com/arkwarden-io/arkwarden-hcl-parser/commit/d89225af422c61d290f2df2f2213d7ae79d183030c76bcd97bf90aecfaaf5f71))
+
 ## [0.1.4](https://github.com/arkwarden-io/arkwarden-hcl-parser/compare/v0.1.3...v0.1.4) (2026-12-30)
 
 
