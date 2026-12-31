@@ -278,9 +278,9 @@ fn walk(text: &str, unique_keys: bool) -> Result<Rewrite, LexError> {
                         frames.pop();
                         i += 1;
                     }
-                    // `hcl-edit` takes a backslash in a directive as it is written.
-                    b'\\' if open_directives(&frames) > 0 => match escape(&bytes[i..]) {
-                        Some((_, length)) => i += length,
+                    // An escape Terraform does not have is an error in a directive too.
+                    b'\\' if open_directives(&frames) > 0 => match escape_length(&bytes[i..]) {
+                        Some(length) => i += length,
                         None => return Err(LexError::new(i, "invalid escape sequence")),
                     },
                     b'\\' => match at(i + 1) {
@@ -607,15 +607,11 @@ fn directive_keyword(frames: &mut [Frame], rest: &[u8]) {
     }
 }
 
-/// The character a backslash escape at the start of `text` stands for, and the length
-/// of the escape. `None` if Terraform has no such escape.
-pub(crate) fn escape(text: &[u8]) -> Option<(char, usize)> {
+/// The length of the backslash escape at the start of `text`. `None` if Terraform has
+/// no such escape.
+fn escape_length(text: &[u8]) -> Option<usize> {
     let digits = match text.get(..2)? {
-        b"\\n" => return Some(('\n', 2)),
-        b"\\r" => return Some(('\r', 2)),
-        b"\\t" => return Some(('\t', 2)),
-        b"\\\"" => return Some(('"', 2)),
-        b"\\\\" => return Some(('\\', 2)),
+        b"\\n" | b"\\r" | b"\\t" | b"\\\"" | b"\\\\" => return Some(2),
         b"\\u" => 4,
         b"\\U" => 8,
         _ => return None,
@@ -625,7 +621,8 @@ pub(crate) fn escape(text: &[u8]) -> Option<(char, usize)> {
         return None;
     }
     let code = u32::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
-    Some((char::from_u32(code)?, 2 + digits))
+    char::from_u32(code)?;
+    Some(2 + digits)
 }
 
 /// Whether an object key is one `hcl-edit` compares as a single string.

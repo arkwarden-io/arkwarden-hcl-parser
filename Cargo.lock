@@ -57,9 +57,9 @@ dependencies = [
 
 [[package]]
 name = "hcl-edit"
-version = "0.10.1"
+version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b90ff70648711bc9c1da61147a59f95f6b4649aadf188a30e7589d208b6cdbe9"
+checksum = "675bbb3c820f47a80c9daec05ba0c4ac8130270f2e49e07d5db42a6ffcc397fd"
 dependencies = [
  "fnv",
  "hcl-primitives",
@@ -70,9 +70,9 @@ dependencies = [
 
 [[package]]
 name = "hcl-primitives"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f6ff0a128fa0f155637a61857a37bdaea12be65389a69026863528d0ca1371d"
+checksum = "24432d85eb2e6c1b73ba1062ecbbc7e3d7d22b7e5dcd6c5e555e61f09eb12cd4"
 dependencies = [
  "itoa",
  "ryu",
