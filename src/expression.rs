@@ -434,11 +434,7 @@ impl Tree<'_> {
             let span = self.span(element)?;
             let range = self.index.range(span.clone());
             let next = depth + 1;
-            let inside = match text_kind {
-                Text::Heredoc => Text::Heredoc,
-                Text::Quoted | Text::QuotedDirective => Text::QuotedDirective,
-            };
-            let nested = |template: &Template| self.parts(template.iter(), inside, next);
+            let nested = |template: &Template| self.parts(template.iter(), text_kind, next);
             parts.push(match element {
                 Element::Literal(text) => {
                     // The line an empty heredoc is given so that it can be read.
@@ -448,7 +444,6 @@ impl Tree<'_> {
                     let value = match text_kind {
                         Text::Heredoc => self.source[span].to_owned(),
                         Text::Quoted => text.value().clone(),
-                        Text::QuotedDirective => decoded(text.value()),
                     };
                     TemplatePart::Literal { value, range }
                 }
@@ -490,22 +485,6 @@ enum Text {
     Heredoc,
     /// A quoted string: its escapes are decoded.
     Quoted,
-    /// A directive in a quoted string: its escapes are as written.
-    QuotedDirective,
-}
-
-/// `text` with its backslash escapes decoded. The scan has refused any other
-/// backslash.
-fn decoded(mut text: &str) -> std::string::String {
-    let mut out = std::string::String::with_capacity(text.len());
-    while let Some(at) = text.find('\\') {
-        out.push_str(&text[..at]);
-        let (c, length) = lexical::escape(&text.as_bytes()[at..]).unwrap_or(('\\', 1));
-        out.push(c);
-        text = &text[at + length..];
-    }
-    out.push_str(text);
-    out
 }
 
 /// Takes off the prefix that told a repeated key apart (see
